@@ -417,10 +417,73 @@
       margin-top: 0.5rem;
       font-size: 0.8rem;
       color: var(--text-muted);
+      flex-wrap: wrap;
+      align-items: center;
     }
 
     .story-meta i {
       margin-right: 4px;
+    }
+
+    /* ─── Audio Controls ─── */
+    .audio-controls {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      margin-top: 0.5rem;
+      padding: 0.5rem 0.75rem;
+      background: #f0ede5;
+      border-radius: 40px;
+      border: 1px solid rgba(0, 0, 0, 0.04);
+    }
+
+    .audio-controls button {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      padding: 0.4rem 1rem;
+      border-radius: 30px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: var(--transition);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .audio-controls button:hover {
+      background: var(--primary-dark);
+      transform: scale(1.02);
+    }
+
+    .audio-controls button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    .audio-controls select {
+      padding: 0.3rem 0.8rem;
+      border-radius: 30px;
+      border: 1px solid #ccc;
+      background: #fff;
+      font-size: 0.8rem;
+      font-family: var(--font-en);
+      cursor: pointer;
+      outline: none;
+    }
+
+    .audio-controls select:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px rgba(15, 94, 58, 0.2);
+    }
+
+    .audio-controls .status {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      margin-left: 0.25rem;
     }
 
     .story-body {
@@ -611,6 +674,10 @@
         padding: 0.4rem 0.9rem;
         font-size: 0.75rem;
       }
+      .audio-controls {
+        flex-wrap: wrap;
+        gap: 0.4rem;
+      }
     }
 
     @media (max-width: 480px) {
@@ -636,6 +703,14 @@
       .header-brand h1 {
         font-size: 1.4rem;
       }
+      .audio-controls button {
+        padding: 0.3rem 0.8rem;
+        font-size: 0.7rem;
+      }
+      .audio-controls select {
+        font-size: 0.7rem;
+        padding: 0.2rem 0.6rem;
+      }
     }
 
     /* ─── Animations ─── */
@@ -658,7 +733,8 @@
     @media print {
       .header,
       .sidebar,
-      .footer {
+      .footer,
+      .audio-controls {
         display: none;
       }
       .body-grid {
@@ -921,6 +997,13 @@
     let currentStoryId = null;
     let searchQuery = '';
 
+    // TTS state
+    let speechSynthesis = window.speechSynthesis;
+    let currentUtterance = null;
+    let isSpeaking = false;
+    let availableVoices = [];
+    let selectedVoiceURI = null; // store voice URI
+
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     //  DOM refs
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -933,20 +1016,128 @@
     const storyCountEl = document.getElementById('storyCount');
 
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    //  HELPERS
+    //  TTS FUNCTIONS
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-    function getFilteredStories() {
-      if (!searchQuery.trim()) return stories;
-      const q = searchQuery.trim().toLowerCase();
-      return stories.filter(s =>
-        s.titleEn.toLowerCase().includes(q) ||
-        s.titleAm.toLowerCase().includes(q)
-      );
+    function populateVoiceList() {
+      const voices = speechSynthesis.getVoices();
+      availableVoices = voices;
+      const select = document.getElementById('voiceSelect');
+      if (!select) return;
+      const currentURI = select.value || selectedVoiceURI;
+      select.innerHTML = '';
+      if (voices.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = 'No voices available';
+        select.appendChild(opt);
+        return;
+      }
+      voices.forEach(voice => {
+        const opt = document.createElement('option');
+        opt.value = voice.voiceURI;
+        opt.textContent = `${voice.name} (${voice.lang})`;
+        if (voice.voiceURI === currentURI) {
+          opt.selected = true;
+          selectedVoiceURI = currentURI;
+        }
+        select.appendChild(opt);
+      });
+      // If no selection, default to first voice
+      if (!select.value && voices.length > 0) {
+        select.value = voices[0].voiceURI;
+        selectedVoiceURI = voices[0].voiceURI;
+      }
     }
 
-    function getCurrentStory() {
-      return stories.find(s => s.id === currentStoryId) || null;
+    function getSelectedVoice() {
+      const select = document.getElementById('voiceSelect');
+      if (select && select.value) {
+        const voice = availableVoices.find(v => v.voiceURI === select.value);
+        return voice || null;
+      }
+      return null;
+    }
+
+    function speakText(text) {
+      if (!text || text.trim() === '') return;
+      if (speechSynthesis.speaking) {
+        speechSynthesis.cancel();
+      }
+      const utterance = new SpeechSynthesisUtterance(text);
+      const voice = getSelectedVoice();
+      if (voice) {
+        utterance.voice = voice;
+      }
+      // Try to detect language from voice
+      if (voice && voice.lang) {
+        utterance.lang = voice.lang;
+      } else {
+        // default to en-US
+        utterance.lang = 'en-US';
+      }
+      utterance.rate = 0.95;
+      utterance.pitch = 1;
+      utterance.volume = 1;
+
+      utterance.onstart = () => {
+        isSpeaking = true;
+        updateAudioControlsUI();
+      };
+      utterance.onend = () => {
+        isSpeaking = false;
+        updateAudioControlsUI();
+      };
+      utterance.onerror = (e) => {
+        console.warn('Speech error:', e);
+        isSpeaking = false;
+        updateAudioControlsUI();
+      };
+
+      currentUtterance = utterance;
+      speechSynthesis.speak(utterance);
+      updateAudioControlsUI();
+    }
+
+    function stopSpeaking() {
+      if (speechSynthesis.speaking) {
+        speechSynthesis.cancel();
+      }
+      isSpeaking = false;
+      currentUtterance = null;
+      updateAudioControlsUI();
+    }
+
+    function togglePlay() {
+      if (isSpeaking) {
+        stopSpeaking();
+        return;
+      }
+      // Get the story body text
+      const storyBody = document.querySelector('.story-body');
+      if (!storyBody) return;
+      // Get text content (strip HTML tags)
+      const text = storyBody.textContent || storyBody.innerText;
+      if (text.trim() === '') return;
+      speakText(text);
+    }
+
+    function updateAudioControlsUI() {
+      const playBtn = document.getElementById('playBtn');
+      const stopBtn = document.getElementById('stopBtn');
+      const statusEl = document.getElementById('speechStatus');
+      if (playBtn) {
+        playBtn.innerHTML = isSpeaking ? '<i class="fas fa-pause"></i> Pause' : '<i class="fas fa-play"></i> Listen';
+        // Actually we use stop to cancel, so we can keep as "Listen" and "Stop"
+        playBtn.innerHTML = isSpeaking ? '<i class="fas fa-stop"></i> Stop' : '<i class="fas fa-play"></i> Listen';
+        playBtn.disabled = false;
+      }
+      if (stopBtn) {
+        stopBtn.style.display = isSpeaking ? 'inline-flex' : 'none';
+      }
+      if (statusEl) {
+        statusEl.textContent = isSpeaking ? '🔊 Speaking...' : '';
+      }
     }
 
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -983,11 +1174,12 @@
       });
       storyListEl.innerHTML = html;
 
-      // Attach click events
       document.querySelectorAll('.story-item').forEach((btn) => {
         btn.addEventListener('click', () => {
           const id = parseInt(btn.dataset.storyId, 10);
           if (id !== currentStoryId) {
+            // Stop any ongoing speech when switching story
+            stopSpeaking();
             currentStoryId = id;
             renderAll();
           }
@@ -1014,6 +1206,22 @@
 
       let bodyClass = isBilingual ? 'bilingual' : '';
 
+      // Build audio controls
+      let audioHTML = `
+        <div class="audio-controls" aria-label="Audio controls">
+          <button id="playBtn" class="play-btn" aria-label="Listen to story">
+            <i class="fas fa-play"></i> Listen
+          </button>
+          <button id="stopBtn" class="stop-btn" style="display:none;" aria-label="Stop speaking">
+            <i class="fas fa-stop"></i> Stop
+          </button>
+          <select id="voiceSelect" aria-label="Select voice">
+            <!-- populated by script -->
+          </select>
+          <span id="speechStatus" class="status"></span>
+        </div>
+      `;
+
       let html = `
         <div class="story-header fade-enter">
           <div class="story-title-en">${story.titleEn}</div>
@@ -1022,6 +1230,7 @@
             <span><i class="fas fa-tag"></i> Story #${story.id}</span>
             <span><i class="fas fa-language"></i> ${showEn && showAm ? 'Bilingual' : showEn ? 'English' : 'አማርኛ'}</span>
           </div>
+          ${audioHTML}
         </div>
         <div class="story-body ${bodyClass} fade-enter">
       `;
@@ -1046,6 +1255,38 @@
 
       html += `</div>`;
       contentEl.innerHTML = html;
+
+      // After rendering, attach TTS events
+      const playBtn = document.getElementById('playBtn');
+      const stopBtn = document.getElementById('stopBtn');
+      const voiceSelect = document.getElementById('voiceSelect');
+
+      if (playBtn) {
+        playBtn.addEventListener('click', togglePlay);
+      }
+      if (stopBtn) {
+        stopBtn.addEventListener('click', stopSpeaking);
+      }
+
+      // Populate voices
+      if (voiceSelect) {
+        voiceSelect.addEventListener('change', (e) => {
+          selectedVoiceURI = e.target.value;
+        });
+        // If voices already loaded, populate, else wait
+        if (availableVoices.length > 0) {
+          populateVoiceList();
+        } else {
+          speechSynthesis.onvoiceschanged = () => {
+            populateVoiceList();
+          };
+          // Also try immediately
+          setTimeout(() => populateVoiceList(), 100);
+        }
+      }
+
+      // Update UI state
+      updateAudioControlsUI();
     }
 
     function updateLangButtons() {
@@ -1122,7 +1363,6 @@
           currentStoryId = stories[0].id;
         }
         renderAll();
-        // show subtle fallback notification
         const note = document.createElement('div');
         note.style.cssText = 'margin-top:1rem; padding:0.5rem 1rem; background:#fef3d7; border-radius:8px; font-size:0.85rem; color:#7a5800; display:flex; gap:0.5rem; align-items:center;';
         note.innerHTML = `<i class="fas fa-info-circle"></i> <span>Using offline sample stories. To use your own, place a <strong>stories.json</strong> file in the same folder.</span>`;
@@ -1138,6 +1378,7 @@
       btn.addEventListener('click', () => {
         const lang = btn.dataset.lang;
         if (lang !== currentLang) {
+          stopSpeaking(); // stop speech when switching language
           currentLang = lang;
           renderAll();
         }
@@ -1181,11 +1422,13 @@
       }
       if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
         e.preventDefault();
+        stopSpeaking();
         const nextIdx = (idx + 1) % filtered.length;
         currentStoryId = filtered[nextIdx].id;
         renderAll();
       } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
         e.preventDefault();
+        stopSpeaking();
         const prevIdx = (idx - 1 + filtered.length) % filtered.length;
         currentStoryId = filtered[prevIdx].id;
         renderAll();
@@ -1197,6 +1440,15 @@
     // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
     window.fetchStories = fetchStories;
+
+    // Load voices when ready
+    if (speechSynthesis.onvoiceschanged !== undefined) {
+      speechSynthesis.onvoiceschanged = populateVoiceList;
+    } else {
+      // fallback: try after a delay
+      setTimeout(populateVoiceList, 200);
+    }
+
     fetchStories();
   </script>
 
